@@ -1122,9 +1122,11 @@ export async function setTransactionTag(
 }
 
 /**
- * Every tag group with what went through it: `out` = expenses plus account
- * transfers (the user thinks of both as money spent on it), `in` = income.
- * Clean-up adjustments are ignored. Also feeds the picker on the detail panel.
+ * Every tag group with what went through it: `out` = expenses, `in` = income.
+ * Moves between the user's own accounts (ICICI → Cash for the rent) are left
+ * out: the money only changed pockets, and counting them would add the rent
+ * twice once the Cash payment is recorded. Clean-up adjustments are ignored.
+ * Also feeds the picker on the detail panel.
  */
 export async function getTags(req: Request, res: Response): Promise<void> {
   const rows = await Transaction.aggregate([
@@ -1140,7 +1142,7 @@ export async function getTags(req: Request, res: Response): Promise<void> {
         _id: "$tagId",
         count: { $sum: 1 },
         out: {
-          $sum: { $cond: [{ $in: ["$type", ["expense", "transfer"]] }, "$amount", 0] },
+          $sum: { $cond: [{ $eq: ["$type", "expense"] }, "$amount", 0] },
         },
         in: { $sum: { $cond: [{ $eq: ["$type", "income"] }, "$amount", 0] } },
         last: { $max: "$date" },
