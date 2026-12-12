@@ -8,6 +8,8 @@ export interface ICategory extends Document {
   icon?: string;
   // Set when this whole category repeats (e.g. Rent). See utils/recurring.ts.
   recurring?: IRecurring;
+  // Money set aside rather than spent (Sent home, Investment): left out of Spent and budgets.
+  isSavings?: boolean;
   createdAt: Date;
 }
 
@@ -35,6 +37,10 @@ const categorySchema = new Schema<ICategory>({
   recurring: {
     type: recurringSubSchema,
     default: undefined,
+  },
+  isSavings: {
+    type: Boolean,
+    default: false,
   },
   createdAt: {
     type: Date,

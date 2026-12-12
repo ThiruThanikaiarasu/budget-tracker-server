@@ -18,6 +18,7 @@ import {
   formatISTDateStr,
 } from "../utils/financialMonth.js";
 import { categoryAllocationStages } from "../utils/categoryAllocation.js";
+import { savingsCategoryIds } from "../utils/savings.js";
 
 export async function upsertBudget(
   req: Request,
@@ -132,6 +133,13 @@ export async function precheck(
     return;
   }
 
+  // Savings (Sent home) never eats into a budget, and isn't counted in what's been spent.
+  const saving = await savingsCategoryIds(req.userId!);
+  if (categoryId && saving.some((id) => id.toString() === categoryId)) {
+    res.status(200).json({ success: true, warnings: [] });
+    return;
+  }
+
   const startDay = await getUserStartDay(req.userId!);
   const txDate = date ? new Date(date) : new Date();
   const month = getFinancialMonthForDate(txDate, startDay);
@@ -160,6 +168,7 @@ export async function precheck(
         $match: {
           userId: new mongoose.Types.ObjectId(req.userId),
           type: "expense",
+          categoryId: { $nin: saving },
           isAdjustment: { $ne: true },
           date: { $gte: start, $lte: endOfToday },
         },
@@ -171,6 +180,7 @@ export async function precheck(
         $match: {
           userId: new mongoose.Types.ObjectId(req.userId),
           type: "expense",
+          categoryId: { $nin: saving },
           isAdjustment: { $ne: true },
           date: { $gte: startOfToday, $lte: endOfToday },
         },
@@ -286,6 +296,7 @@ export async function getMonthlySummary(
   const month = req.params.month as string;
   const startDay = await getUserStartDay(req.userId!);
   const { start, end, daysInPeriod } = getFinancialMonthRange(month, startDay);
+  const saving = await savingsCategoryIds(req.userId!);
 
   const budget = await Budget.findOne({ userId: req.userId, month }).populate(
     "categoryBudgets.categoryId",
@@ -297,6 +308,7 @@ export async function getMonthlySummary(
       $match: {
         userId: new mongoose.Types.ObjectId(req.userId),
         type: "expense",
+        categoryId: { $nin: saving },
         isAdjustment: { $ne: true },
         date: { $gte: start, $lte: end },
       },
@@ -316,7 +328,7 @@ export async function getMonthlySummary(
         type: "expense",
         isAdjustment: { $ne: true },
         date: { $gte: start, $lte: end },
-        categoryId: { $exists: true },
+        categoryId: { $exists: true, $nin: saving },
       },
     },
     ...categoryAllocationStages,
@@ -441,6 +453,7 @@ export async function getTodaySummary(
   const today = new Date();
   const startOfToday = startOfISTDay(today);
   const endOfToday = endOfISTDay(today);
+  const saving = await savingsCategoryIds(req.userId!);
 
   const budget = await Budget.findOne({ userId: req.userId, month }).populate(
     "categoryBudgets.categoryId",
@@ -457,6 +470,7 @@ export async function getTodaySummary(
       $match: {
         userId: new mongoose.Types.ObjectId(req.userId),
         type: "expense",
+        categoryId: { $nin: saving },
         isAdjustment: { $ne: true },
         date: { $gte: startOfToday, $lte: endOfToday },
       },
@@ -476,7 +490,7 @@ export async function getTodaySummary(
         type: "expense",
         isAdjustment: { $ne: true },
         date: { $gte: startOfToday, $lte: endOfToday },
-        categoryId: { $exists: true },
+        categoryId: { $exists: true, $nin: saving },
       },
     },
     ...categoryAllocationStages,
@@ -495,7 +509,7 @@ export async function getTodaySummary(
         type: "expense",
         isAdjustment: { $ne: true },
         date: { $gte: start, $lte: endOfToday },
-        categoryId: { $exists: true },
+        categoryId: { $exists: true, $nin: saving },
       },
     },
     ...categoryAllocationStages,
@@ -516,6 +530,7 @@ export async function getTodaySummary(
       $match: {
         userId: new mongoose.Types.ObjectId(req.userId),
         type: "expense",
+        categoryId: { $nin: saving },
         isAdjustment: { $ne: true },
         date: { $gte: start, $lte: endOfToday },
       },

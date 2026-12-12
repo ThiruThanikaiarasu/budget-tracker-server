@@ -6,6 +6,7 @@ import { Transaction } from "../models/Transaction.js";
 import { CategoryItem } from "../models/CategoryItem.js";
 import { normalizeName } from "../utils/normalizeName.js";
 import { buildRecurring } from "../utils/recurring.js";
+import { renameInItemGroups, setSharesItemsWith, sharesItemsWith } from "../utils/itemGroups.js";
 
 /**
  * Name of a category the user can already see that collides with `name`
@@ -51,7 +52,9 @@ export async function getCategories(
     return ai - bi;
   });
 
-  res.status(200).json({ success: true, categories: sorted });
+  // Each category says which others it shares items with (Breakfast ↔ Lunch ↔ Dinner).
+  const withShares = sorted.map((c) => ({ ...c.toObject(), sharesItemsWith: user ? sharesItemsWith(user, c._id.toString()) : [] }));
+  res.status(200).json({ success: true, categories: withShares });
 }
 
 export async function createCategory(
@@ -78,13 +81,17 @@ export async function createCategory(
     type,
     icon,
     recurring: recurring.change === "set" ? recurring.value : undefined,
+    isSavings: type === "expense" && req.body.isSavings === true,
   });
 
-  await User.findByIdAndUpdate(req.userId, {
-    $push: { categoryOrder: category._id },
-  });
+  const owner = await User.findById(req.userId);
+  if (owner) {
+    owner.categoryOrder.push(category._id as mongoose.Types.ObjectId);
+    if (Array.isArray(req.body.shareItemsWith)) setSharesItemsWith(owner, category._id.toString(), req.body.shareItemsWith);
+    await owner.save();
+  }
 
-  res.status(201).json({ success: true, category });
+  res.status(201).json({ success: true, category: { ...category.toObject(), sharesItemsWith: owner ? sharesItemsWith(owner, category._id.toString()) : [] } });
 }
 
 export async function updateCategory(
@@ -136,6 +143,7 @@ export async function updateCategory(
       type,
       icon,
       recurring: recurring.change === "set" ? recurring.value : undefined,
+      isSavings: type === "expense" && req.body.isSavings === true,
     });
 
     const originalId = category._id as mongoose.Types.ObjectId;
@@ -155,6 +163,8 @@ export async function updateCategory(
       user.categoryOrder.push(newCat._id as mongoose.Types.ObjectId);
     }
 
+    renameInItemGroups(user, originalId.toString(), newCat._id.toString());
+    if (Array.isArray(req.body.shareItemsWith)) setSharesItemsWith(user, newCat._id.toString(), req.body.shareItemsWith);
     await user.save();
 
     // Sub-category items follow the category to its user-owned clone.
@@ -163,7 +173,7 @@ export async function updateCategory(
       { categoryId: newCat._id }
     );
 
-    res.status(200).json({ success: true, category: newCat });
+    res.status(200).json({ success: true, category: { ...newCat.toObject(), sharesItemsWith: sharesItemsWith(user, newCat._id.toString()) } });
     return;
   }
 
@@ -175,11 +185,19 @@ export async function updateCategory(
   category.name = name;
   category.type = type;
   category.icon = icon;
+  // Left untouched when the request doesn't say; only an expense category can be savings.
+  if (typeof req.body.isSavings === "boolean") category.isSavings = req.body.isSavings;
+  if (type !== "expense") category.isSavings = false;
   if (recurring.change === "set") category.recurring = recurring.value;
   else if (recurring.change === "clear") category.set("recurring", undefined);
   await category.save();
 
-  res.status(200).json({ success: true, category });
+  const owner = await User.findById(req.userId);
+  if (owner && Array.isArray(req.body.shareItemsWith)) {
+    setSharesItemsWith(owner, category._id.toString(), req.body.shareItemsWith);
+    await owner.save();
+  }
+  res.status(200).json({ success: true, category: { ...category.toObject(), sharesItemsWith: owner ? sharesItemsWith(owner, category._id.toString()) : [] } });
 }
 
 export async function deleteCategory(
@@ -209,6 +227,7 @@ export async function deleteCategory(
     user.categoryOrder = user.categoryOrder.filter(
       (id) => id.toString() !== catId.toString()
     ) as mongoose.Types.ObjectId[];
+    setSharesItemsWith(user, catId.toString(), []);
 
     await user.save();
     res.status(200).json({ success: true, message: "Category removed." });
@@ -235,9 +254,12 @@ export async function deleteCategory(
   await category.deleteOne();
   await CategoryItem.deleteMany({ userId: req.userId, categoryId: category._id });
 
-  await User.findByIdAndUpdate(req.userId, {
-    $pull: { categoryOrder: category._id },
-  });
+  const owner = await User.findById(req.userId);
+  if (owner) {
+    owner.categoryOrder = owner.categoryOrder.filter((id) => id.toString() !== category._id.toString()) as mongoose.Types.ObjectId[];
+    setSharesItemsWith(owner, category._id.toString(), []);
+    await owner.save();
+  }
 
   res.status(200).json({ success: true, message: "Category deleted." });
 }

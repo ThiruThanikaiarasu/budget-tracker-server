@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { Transaction } from "../models/Transaction.js";
+import { savingsCategoryIds } from "../utils/savings.js";
 import { Account } from "../models/Account.js";
 import {
   getFinancialMonthRange,
@@ -21,6 +22,7 @@ export async function getSummary(
   const startDay = await getUserStartDay(req.userId!);
   const currentMonth = getCurrentFinancialMonth(startDay);
   const { start, end } = getFinancialMonthRange(currentMonth, startDay);
+  const saving = await savingsCategoryIds(req.userId!);
 
   const result = await Transaction.aggregate([
     {
@@ -33,7 +35,14 @@ export async function getSummary(
     },
     {
       $group: {
-        _id: "$type",
+        // Expenses in a "Counts as savings" category (Sent home) are counted apart from spending.
+        _id: {
+          $cond: [
+            { $and: [{ $eq: ["$type", "expense"] }, { $in: ["$categoryId", saving] }] },
+            "saved",
+            "$type",
+          ],
+        },
         total: { $sum: { $ifNull: ["$personalShare", "$amount"] } },
       },
     },
@@ -41,10 +50,12 @@ export async function getSummary(
 
   let totalIncome = 0;
   let totalExpense = 0;
+  let totalSaved = 0;
 
   for (const item of result) {
     if (item._id === "income") totalIncome = item.total;
     if (item._id === "expense") totalExpense = item.total;
+    if (item._id === "saved") totalSaved = item.total;
   }
 
   // Money in hand right now. UPI means the bank accounts (what UPI draws on);
@@ -67,7 +78,8 @@ export async function getSummary(
     summary: {
       totalIncome,
       totalExpense,
-      net: totalIncome - totalExpense,
+      totalSaved,
+      net: totalIncome - totalExpense - totalSaved,
       inHand: { upi: total(upi), cash: total(cash), accounts: { upi, cash } },
     },
   });
@@ -87,6 +99,7 @@ export async function getCategoryBreakdown(
       : getCurrentFinancialMonth(startDay);
 
   const { start, end } = getFinancialMonthRange(month, startDay);
+  const saving = await savingsCategoryIds(req.userId!);
 
   const result = await Transaction.aggregate([
     {
@@ -94,7 +107,7 @@ export async function getCategoryBreakdown(
         userId,
         type: "expense",
         date: { $gte: start, $lte: end },
-        categoryId: { $ne: null },
+        categoryId: { $ne: null, $nin: saving },
       },
     },
     ...categoryAllocationStages,
@@ -166,8 +179,9 @@ export async function getMonthlyTrend(
     isAdjustment: { $ne: true },
     date: { $gte: earliestStart },
   })
-    .select("date type amount personalShare")
+    .select("date type amount personalShare categoryId")
     .lean();
+  const saving = new Set((await savingsCategoryIds(req.userId!)).map(String));
 
   const trendMap = new Map<string, { income: number; expense: number }>();
   for (const label of monthLabels) trendMap.set(label, { income: 0, expense: 0 });
@@ -178,7 +192,7 @@ export async function getMonthlyTrend(
     if (!entry) continue; // outside the requested window
     const amount = tx.personalShare ?? tx.amount;
     if (tx.type === "income") entry.income += amount;
-    else if (tx.type === "expense") entry.expense += amount;
+    else if (tx.type === "expense" && !saving.has(String(tx.categoryId))) entry.expense += amount;
   }
 
   const trend = monthLabels.map((month) => ({
@@ -218,6 +232,19 @@ export async function getMonthAnalysis(req: Request, res: Response): Promise<voi
   ]);
   const cats = new Map<string, CatInfo>(categories.map((c) => [String(c._id), { name: c.name, icon: c.icon ?? "" }]));
 
+  // Savings (Sent home) aren't spending: kept out of every total below and reported on their own.
+  const savingIds = new Set((await savingsCategoryIds(req.userId!)).map(String));
+  const isSaving = (t: { categoryId?: unknown }) => savingIds.has(String(t.categoryId));
+  const savedTxs = (txs as unknown as { categoryId?: unknown; amount: number; date: Date }[]).filter(isSaving);
+  const savedIn = (m: string) => savedTxs.filter((t) => getFinancialMonthForDate(t.date, startDay) === m);
+  const savedByCat = new Map<string, number>();
+  for (const t of savedIn(month)) savedByCat.set(String(t.categoryId), (savedByCat.get(String(t.categoryId)) ?? 0) + t.amount);
+  const saved = {
+    total: Math.round(savedIn(month).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+    prev: Math.round(savedIn(prevMonth).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+    categories: [...savedByCat].map(([id, total]) => ({ id, name: cats.get(id)?.name ?? "Savings", icon: cats.get(id)?.icon ?? "", total })),
+  };
+
   // Who each split bill was shared between, so every item can be divided the way it was ticked.
   const splitIds = (txs as unknown as { _id: mongoose.Types.ObjectId; personalShare?: number }[]).filter((t) => t.personalShare != null).map((t) => t._id);
   const shared = splitIds.length
@@ -228,6 +255,7 @@ export async function getMonthAnalysis(req: Request, res: Response): Promise<voi
 
   const buckets = new Map<string, AnalysisTx[]>();
   for (const t of txs as unknown as AnalysisTx[]) {
+    if (isSaving(t)) continue;
     const m = getFinancialMonthForDate(t.date, startDay);
     if (!buckets.has(m)) buckets.set(m, []);
     buckets.get(m)!.push(t);
@@ -246,6 +274,7 @@ export async function getMonthAnalysis(req: Request, res: Response): Promise<voi
     start: range.start, end: range.end,
     ...cur,
     prevTotals: prev?.totals ?? null,
+    saved,
     trend,
     insights: buildInsights(cur, prev),
   });

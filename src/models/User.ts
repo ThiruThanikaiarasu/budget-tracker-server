@@ -8,6 +8,8 @@ export interface IUser extends Document {
   financialMonthStartDay: number;
   hiddenCategoryIds: mongoose.Types.ObjectId[];
   categoryOrder: mongoose.Types.ObjectId[];
+  /** Categories that share item lists, e.g. [[Breakfast, Lunch, Dinner]]. See utils/itemGroups.ts. */
+  itemGroups: mongoose.Types.ObjectId[][];
   createdAt: Date;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -43,6 +45,10 @@ const userSchema = new Schema<IUser>({
   categoryOrder: {
     type: [Schema.Types.ObjectId],
     ref: 'Category',
+    default: [],
+  },
+  itemGroups: {
+    type: [[Schema.Types.ObjectId]],
     default: [],
   },
   createdAt: {

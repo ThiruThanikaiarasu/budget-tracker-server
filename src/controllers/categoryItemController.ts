@@ -259,6 +259,7 @@ export async function getCategoryItemHistory(
         date: 1,
         quantity: "$items.quantity",
         unit: "$items.unit",
+        baseQuantity: "$items.baseQuantity",
         amount: "$items.amount",
       },
     },

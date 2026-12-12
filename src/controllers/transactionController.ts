@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { Transaction } from "../models/Transaction.js";
+import { savingsCategoryIds } from "../utils/savings.js";
 import { Account } from "../models/Account.js";
 import { Category } from "../models/Category.js";
 import { SharedExpense } from "../models/SharedExpense.js";
@@ -593,11 +594,19 @@ export async function getTransactionsSummary(
   // (and category/account ids) never match and every total comes back 0.
   const match = Transaction.find(filter).cast(Transaction);
 
+  const saving = await savingsCategoryIds(req.userId!);
   const result = await Transaction.aggregate([
     { $match: match },
     {
       $group: {
-        _id: "$type",
+        // Expenses in a "Counts as savings" category (Sent home) are their own bucket.
+        _id: {
+          $cond: [
+            { $and: [{ $eq: ["$type", "expense"] }, { $in: ["$categoryId", saving] }] },
+            "saved",
+            "$type",
+          ],
+        },
         // Full bill amounts, matching the rows in the list. (Budgets and category
         // reports use personalShare; these Records totals deliberately do not.)
         total: { $sum: "$amount" },
@@ -607,14 +616,17 @@ export async function getTransactionsSummary(
 
   let totalIncome = 0;
   let totalExpense = 0;
+  let totalSaved = 0;
   for (const item of result) {
     if (item._id === "income") totalIncome = item.total;
     if (item._id === "expense") totalExpense = item.total;
+    if (item._id === "saved") totalSaved = item.total;
   }
 
   res.status(200).json({
     success: true,
-    summary: { totalIncome, totalExpense, net: totalIncome - totalExpense },
+    // Net is still what came in minus everything that went out, savings included.
+    summary: { totalIncome, totalExpense, totalSaved, net: totalIncome - totalExpense - totalSaved },
   });
 }
 
