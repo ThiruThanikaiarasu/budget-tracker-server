@@ -23,6 +23,9 @@ export interface ICategoryItem extends Document {
   // Item-specific quick values replacing the group's for that unit
   // (e.g. Saffron → g: [1, 2]).
   presetOverrides?: { unitId: mongoose.Types.ObjectId; values: number[] }[];
+  // Shown in place of the group's base unit (e.g. "2 pack" instead of
+  // "2 pcs"), lowercase. Remembered on the group's `suffixes`.
+  countSuffix?: string;
   // Legacy free-text unit from before unit groups; migrated on first load
   // of unit groups (see unitGroupController.ensureUnitGroups).
   unit?: string;
@@ -81,6 +84,11 @@ const categoryItemSchema = new Schema<ICategoryItem>(
         },
       ],
       default: undefined,
+    },
+    countSuffix: {
+      type: String,
+      trim: true,
+      lowercase: true,
     },
     unit: {
       type: String,

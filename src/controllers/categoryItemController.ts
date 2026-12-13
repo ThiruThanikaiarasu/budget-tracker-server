@@ -17,7 +17,18 @@ type MeasurementInput = {
   defaultUnitId?: string;
   defaultQuantity?: number;
   presetOverrides?: { unitId: string; values: number[] }[];
+  /** null or "" clears it. */
+  countSuffix?: string | null;
 };
+
+/** "  Big  Pack " → "big pack"; empty → undefined. */
+const cleanSuffix = (s?: string | null) => s?.trim().toLowerCase().replace(/\s+/g, " ") || undefined;
+
+/** Keep a suffix on its group so it's offered next time. */
+async function rememberSuffix(userId: string, unitGroupId: unknown, suffix: string | undefined) {
+  if (!unitGroupId || !suffix) return;
+  await UnitGroup.updateOne({ _id: unitGroupId, userId }, { $addToSet: { suffixes: suffix } });
+}
 
 /**
  * Check that every unit id belongs to the item's unit group (owned by this
@@ -29,7 +40,7 @@ async function resolveMeasurement(userId: string, input: MeasurementInput) {
     return {
       fields: {
         unitGroupId: undefined, allowedUnitIds: undefined, defaultUnitId: undefined,
-        presetOverrides: undefined, defaultQuantity,
+        presetOverrides: undefined, countSuffix: undefined, defaultQuantity,
       },
     };
   }
@@ -55,6 +66,7 @@ async function resolveMeasurement(userId: string, input: MeasurementInput) {
       allowedUnitIds: allowed.length > 0 && allowed.length < unitIds.size ? allowed : undefined,
       defaultUnitId: input.defaultUnitId || undefined,
       presetOverrides: overrides.length > 0 ? overrides : undefined,
+      countSuffix: cleanSuffix(input.countSuffix),
       defaultQuantity,
     },
   };
@@ -123,6 +135,7 @@ export async function createCategoryItem(
     ...measurement.fields,
     recurring: recurring.change === "set" ? recurring.value : undefined,
   });
+  await rememberSuffix(req.userId!, item.unitGroupId, item.countSuffix);
 
   res.status(201).json({ success: true, item });
 }
@@ -175,6 +188,7 @@ export async function updateCategoryItem(
   else if (recurring.change === "clear") item.set("recurring", undefined);
   item.unit = undefined; // legacy free-text unit is superseded
   await item.save();
+  await rememberSuffix(req.userId!, item.unitGroupId, item.countSuffix);
 
   res.status(200).json({ success: true, item });
 }
@@ -257,6 +271,7 @@ export async function getCategoryItemHistory(
         _id: 0,
         transactionId: "$_id",
         date: 1,
+        merchant: 1,
         quantity: "$items.quantity",
         unit: "$items.unit",
         baseQuantity: "$items.baseQuantity",

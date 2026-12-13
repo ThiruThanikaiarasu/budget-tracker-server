@@ -181,3 +181,21 @@ export async function deleteUnitGroup(req: Request, res: Response): Promise<void
   await group.deleteOne();
   res.status(200).json({ success: true, message: "Unit group deleted." });
 }
+
+/**
+ * Drop a remembered suffix from the group's suggestions. Items that already
+ * use it keep it; it comes back if one of them is saved again.
+ */
+export async function forgetSuffix(req: Request, res: Response): Promise<void> {
+  const suffix = String(req.params.suffix).trim().toLowerCase();
+  const group = await UnitGroup.findOneAndUpdate(
+    { _id: req.params.id, userId: req.userId },
+    { $pull: { suffixes: suffix } },
+    { new: true }
+  );
+  if (!group) {
+    res.status(404).json({ success: false, message: "Unit group not found." });
+    return;
+  }
+  res.status(200).json({ success: true, group });
+}

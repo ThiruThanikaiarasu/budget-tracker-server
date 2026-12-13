@@ -19,6 +19,11 @@ export interface IUnitGroup extends Document {
   name: string;
   normalizedName: string;
   units: IUnit[];
+  /**
+   * Names typed in place of the base unit on items (Count: "pack", "plate"),
+   * lowercase. Offered again when the next item is set up.
+   */
+  suffixes: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,6 +45,7 @@ const unitGroupSchema = new Schema<IUnitGroup>(
     name: { type: String, required: true, trim: true },
     normalizedName: { type: String, required: true },
     units: { type: [unitSchema], default: [] },
+    suffixes: { type: [String], default: [] },
   },
   { timestamps: true }
 );

@@ -22,6 +22,8 @@ const fields = {
   presetOverrides: z
     .array(z.object({ unitId: z.string().min(1), values: z.array(z.number().positive()) }))
     .optional(),
+  // Name shown instead of the base unit ("pack" for pcs); null clears it.
+  countSuffix: z.string().trim().max(20).nullable().optional(),
   // Repeats on a schedule (see utils/recurring.ts); null clears, absent leaves it.
   recurring: recurringInput,
 };
